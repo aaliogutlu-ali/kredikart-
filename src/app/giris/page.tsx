@@ -23,7 +23,7 @@ export default async function Giris({ searchParams }: { searchParams: SP }) {
   if (sayi === 0) redirect("/kurulum");
   return (
     <div className="giris">
-      <h1>Kart Takip · Giriş</h1>
+      <h1>Giriş yap</h1>
       <Bildirim sp={await searchParams} />
       <form action={girisYap} className="kutu" style={{ display: "grid", gap: 12 }}>
         <label>
