@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { MenuLink } from "@/components/MenuLink";
 import { mevcutKullanici, oturumKapat } from "@/lib/oturum";
 import { redirect } from "next/navigation";
 import "./globals.css";
@@ -22,44 +23,55 @@ export default async function Layout({
     <html lang="tr">
       <body>
         <header className="ust">
-          <Link
-            href="/"
-            className="logo"
-            aria-label="Sakarya Tuna · Kart Takip ana sayfa"
-          >
-            <img
-              src="/sakarya-tuna-logo.jpg"
-              alt="Sakarya Tuna Sigorta"
-              width={139}
-              height={35}
-            />
-            <span>Kart Takip</span>
-          </Link>
+          <div className="ust-ic">
+            <Link
+              href="/"
+              className="logo"
+              aria-label="Sakarya Tuna · Kart Takip ana sayfa"
+            >
+              <img
+                src="/sakarya-tuna-logo.jpg"
+                alt="Sakarya Tuna Sigorta"
+                width={159}
+                height={40}
+              />
+              <span>Kredi Kartı Takip</span>
+            </Link>
+            {k && (
+              <div className="kullanici">
+                <span className="avatar" aria-hidden>
+                  {k.ad.trim().charAt(0).toLocaleUpperCase("tr")}
+                </span>
+                <span className="kim">
+                  <b>{k.ad}</b>
+                  <small>{k.rol === "yonetici" ? "Yönetici" : "Çalışan"}</small>
+                </span>
+                <form action={cikis}>
+                  <button className="ikincil kucuk" type="submit">
+                    Çıkış
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
           {k && (
-            <>
-              <nav>
-                <Link href="/">Pano</Link>
-                <Link href="/islemler/yeni">Yeni işlem</Link>
-                <Link href="/islemler">İşlemler</Link>
-                <Link href="/kartlar">Kartlar</Link>
-                <Link href="/musteriler">Müşteriler</Link>
+            <nav className="menu" aria-label="Ana menü">
+              <div className="menu-ic">
+                <MenuLink href="/">Pano</MenuLink>
+                <MenuLink href="/islemler/yeni">Yeni işlem</MenuLink>
+                <MenuLink href="/islemler">İşlemler</MenuLink>
+                <MenuLink href="/kartlar">Kartlar</MenuLink>
+                <MenuLink href="/musteriler">Müşteriler</MenuLink>
                 {k.rol === "yonetici" && (
                   <>
-                    <Link href="/acilis">Açılış bakiyeleri</Link>
-                    <Link href="/kullanicilar">Kullanıcılar</Link>
-                    <Link href="/kayitlar">Değişiklik kaydı</Link>
+                    <span className="ayrac" aria-hidden />
+                    <MenuLink href="/acilis">Açılış bakiyeleri</MenuLink>
+                    <MenuLink href="/kullanicilar">Kullanıcılar</MenuLink>
+                    <MenuLink href="/kayitlar">Değişiklik kaydı</MenuLink>
                   </>
                 )}
-              </nav>
-              <span className="kim">
-                {k.ad} · {k.rol === "yonetici" ? "Yönetici" : "Çalışan"}
-              </span>
-              <form action={cikis}>
-                <button className="ikincil" type="submit">
-                  Çıkış
-                </button>
-              </form>
-            </>
+              </div>
+            </nav>
           )}
         </header>
         <main>{children}</main>
