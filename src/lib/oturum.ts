@@ -62,6 +62,11 @@ export async function mevcutKullanici(): Promise<Oturum | null> {
   }
 }
 
+/** Girişten sonra açılan sayfa: pano sadece yöneticiye açıktır, çalışan yeni işlem ekranına gider. */
+export function anaSayfa(k: Pick<Oturum, "rol">) {
+  return k.rol === "yonetici" ? "/" : "/islemler/yeni";
+}
+
 export async function kullaniciGerekli(): Promise<Oturum> {
   const k = await mevcutKullanici();
   if (!k) redirect("/giris");
@@ -70,6 +75,6 @@ export async function kullaniciGerekli(): Promise<Oturum> {
 
 export async function yoneticiGerekli(): Promise<Oturum> {
   const k = await kullaniciGerekli();
-  if (k.rol !== "yonetici") redirect("/?hata=" + encodeURIComponent("Bu sayfa için yönetici yetkisi gerekir."));
+  if (k.rol !== "yonetici") redirect(`${anaSayfa(k)}?hata=` + encodeURIComponent("Bu sayfa için yönetici yetkisi gerekir."));
   return k;
 }
