@@ -51,8 +51,8 @@ export default async function Acilis({ searchParams }: { searchParams: SP }) {
         <p>Uygulamaya geçerken mevcut durumu üç adımda girin:</p>
         <ol>
           <li>
-            <b>Kartların kullanılmış limiti:</b> her kartın düzenleme sayfasındaki &quot;Açılış: geçiş günü kullanılmış
-            limit&quot; alanına bankada görünen kullanılmış tutarı yazın. Kullanılabilir limit buna göre hesaplanır.
+            <b>Kartların kullanılabilir limiti:</b> her kartın düzenleme sayfasındaki kullanılabilir limit alanına bankada
+            görünen kullanılabilir limiti yazın. Toplam limit − kullanılabilir limit, kartın ödenecek borcu olarak yazılır.
           </li>
           <li>
             <b>Devam eden taksitler:</b> aşağıdaki formdan girin. Bunlar zaten kullanılmış limitin içinde olduğu için limiti
@@ -71,7 +71,7 @@ export default async function Acilis({ searchParams }: { searchParams: SP }) {
           <thead>
             <tr>
               <th>Kart</th>
-              <th className="sayi">Açılış kullanılmış limit</th>
+              <th className="sayi">Açılış ödenecek borç</th>
               <th className="sayi">Şu an kullanılabilir</th>
               <th></th>
             </tr>

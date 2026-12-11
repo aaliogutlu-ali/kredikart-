@@ -11,5 +11,6 @@ export function musteriFormunuOku(f: FormData): MusteriGirdisi {
     adres: metin(f, "adres"),
     notlar: metin(f, "notlar"),
     acilisBakiye: f.has("acilisBakiye") ? tutar(f, "acilisBakiye", "Açılış bakiyesi", true) : 0,
+    taliId: Number.parseInt(metin(f, "taliId"), 10) || null,
   };
 }

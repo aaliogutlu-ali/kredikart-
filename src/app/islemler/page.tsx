@@ -3,21 +3,23 @@ import { Bildirim } from "@/components/Bildirim";
 import { IslemTablosu } from "@/components/IslemTablosu";
 import { db } from "@/db";
 import { kullaniciGerekli } from "@/lib/oturum";
-import { islemListesi, kartEtiketi, kartOzetleri } from "@/lib/sorgu";
+import { islemListesi, kartEtiketi, kartGorebilir, kartOzetleri } from "@/lib/sorgu";
 import { tek, type SP } from "@/lib/tip";
 
 export const dynamic = "force-dynamic";
 
 export default async function Islemler({ searchParams }: { searchParams: SP }) {
-  await kullaniciGerekli();
+  const k = await kullaniciGerekli();
   const sp = await searchParams;
   const kartId = Number(tek(sp.kart)) || undefined;
   const baslangic = tek(sp.baslangic) || undefined;
   const bitis = tek(sp.bitis) || undefined;
-  const [kartlar, liste] = await Promise.all([
+  const sadeceGorunur = k.rol !== "yonetici";
+  const [tumKartlar, liste] = await Promise.all([
     kartOzetleri(db()),
-    islemListesi(db(), { kartId, baslangic, bitis, limit: 500 }),
+    islemListesi(db(), { kartId, baslangic, bitis, limit: 500, sadeceGorunur }),
   ]);
+  const kartlar = tumKartlar.filter((x) => kartGorebilir(k, x));
   return (
     <>
       <div className="satir" style={{ justifyContent: "space-between", marginBottom: 12 }}>
@@ -32,9 +34,9 @@ export default async function Islemler({ searchParams }: { searchParams: SP }) {
           Kart
           <select name="kart" defaultValue={kartId ?? ""}>
             <option value="">Tümü</option>
-            {kartlar.map((k) => (
-              <option key={k.id} value={k.id}>
-                {kartEtiketi(k)}
+            {kartlar.map((x) => (
+              <option key={x.id} value={x.id}>
+                {kartEtiketi(x)}
               </option>
             ))}
           </select>

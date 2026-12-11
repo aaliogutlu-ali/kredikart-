@@ -4,14 +4,14 @@ import { KartTablosu, sonOdemeDurumu } from "@/components/KartTablosu";
 import { Tutar } from "@/components/Tutar";
 import { db } from "@/db";
 import { kullaniciGerekli } from "@/lib/oturum";
-import { kartOzetleri } from "@/lib/sorgu";
+import { kartGorebilir, kartOzetleri } from "@/lib/sorgu";
 import type { SP } from "@/lib/tip";
 
 export const dynamic = "force-dynamic";
 
 export default async function Pano({ searchParams }: { searchParams: SP }) {
   const k = await kullaniciGerekli();
-  const kartlar = (await kartOzetleri(db())).filter((x) => x.aktif);
+  const kartlar = (await kartOzetleri(db())).filter((x) => x.aktif && kartGorebilir(k, x));
   const toplam = (f: (x: (typeof kartlar)[number]) => number) => kartlar.reduce((s, x) => s + f(x), 0);
   const uyarilar = kartlar.filter((x) => sonOdemeDurumu(x) || x.kullanilabilir < x.limit * 0.1);
   return (
@@ -34,6 +34,12 @@ export default async function Pano({ searchParams }: { searchParams: SP }) {
           Toplam kullanılabilir
           <b>
             <Tutar k={toplam((x) => x.kullanilabilir)} isaretli />
+          </b>
+        </div>
+        <div>
+          Toplam ödenecek borç
+          <b>
+            <Tutar k={toplam((x) => x.kullanilan)} />
           </b>
         </div>
         <div>
@@ -64,7 +70,15 @@ export default async function Pano({ searchParams }: { searchParams: SP }) {
         </div>
       )}
       {kartlar.length ? (
-        <KartTablosu kartlar={kartlar} />
+        <>
+          <KartTablosu kartlar={kartlar} yonetici={k.rol === "yonetici"} />
+          {k.rol === "yonetici" && (
+            <p className="soluk">
+              &quot;Çalışan görür&quot; kutusu işaretli olmayan kartlar çalışanların panosunda, kart listesinde ve yeni işlem
+              ekranında görünmez.
+            </p>
+          )}
+        </>
       ) : (
         <div className="kutu">
           Henüz kart yok.{" "}

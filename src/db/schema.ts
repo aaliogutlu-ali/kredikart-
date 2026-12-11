@@ -22,6 +22,7 @@ export const sahipTuruEnum = pgEnum("sahip_turu", ["sahis", "sirket"]);
 export const islemTuruEnum = pgEnum("islem_turu", ["cekim", "iade"]);
 export const odemeTuruEnum = pgEnum("odeme_turu", ["serbest", "ekstre", "asgari"]);
 export const tahsilatYontemiEnum = pgEnum("tahsilat_yontemi", ["nakit", "havale", "cek", "diger"]);
+export const taliTuruEnum = pgEnum("tali_turu", ["tali", "produktor"]);
 
 const iptalAlanlari = {
   iptal: boolean("iptal").notNull().default(false),
@@ -37,8 +38,26 @@ export const kullanicilar = pgTable("kullanicilar", {
   sifreHash: text("sifre_hash").notNull(),
   rol: rolEnum("rol").notNull().default("calisan"),
   aktif: boolean("aktif").notNull().default(true),
+  /** Kullanıcının seçtiği arayüz teması (renkler, yazı tipi, boyut). Boşsa kurumsal tema. */
+  tema: jsonb("tema").$type<{ palet?: string; ana?: string; vurgu?: string; yaziTipi?: string; boyut?: string }>(),
   olusturma: timestamp("olusturma", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** "Şifremi unuttum" bağlantıları: token'ın sadece SHA-256 özeti saklanır, tek kullanımlık ve sürelidir. */
+export const sifreSifirlamalar = pgTable(
+  "sifre_sifirlamalar",
+  {
+    id: serial("id").primaryKey(),
+    kullaniciId: integer("kullanici_id")
+      .notNull()
+      .references(() => kullanicilar.id),
+    tokenOzet: text("token_ozet").notNull().unique(),
+    sonGecerlilik: timestamp("son_gecerlilik", { withTimezone: true }).notNull(),
+    kullanildi: timestamp("kullanildi", { withTimezone: true }),
+    olusturma: timestamp("olusturma", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("sifirlama_kullanici_idx").on(t.kullaniciId)],
+);
 
 export const kartlar = pgTable("kartlar", {
   id: serial("id").primaryKey(),
@@ -53,6 +72,21 @@ export const kartlar = pgTable("kartlar", {
   sonOdemeGunSayisi: integer("son_odeme_gun_sayisi").notNull().default(10),
   asgariOran: numeric("asgari_oran", { precision: 5, scale: 2 }).notNull().default("20"),
   acilisKullanilmis: kurus("acilis_kullanilmis").notNull().default(0),
+  // Yönetici kapatırsa kart çalışanların ekranlarında görünmez.
+  calisanaGorunur: boolean("calisana_gorunur").notNull().default(true),
+  aktif: boolean("aktif").notNull().default(true),
+  olusturma: timestamp("olusturma", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Portföy kaynağı: müşteriyi getiren tali acente veya prodüktör. */
+export const talilar = pgTable("talilar", {
+  id: serial("id").primaryKey(),
+  ad: text("ad").notNull(),
+  tur: taliTuruEnum("tur").notNull().default("tali"),
+  yetkili: text("yetkili").notNull().default(""),
+  telefon: text("telefon").notNull().default(""),
+  eposta: text("eposta").notNull().default(""),
+  notlar: text("notlar").notNull().default(""),
   aktif: boolean("aktif").notNull().default(true),
   olusturma: timestamp("olusturma", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -68,9 +102,15 @@ export const musteriler = pgTable(
     adres: text("adres").notNull().default(""),
     notlar: text("notlar").notNull().default(""),
     acilisBakiye: kurus("acilis_bakiye").notNull().default(0),
+    /** Portföy kaynağı; boşsa doğrudan ofis müşterisi. */
+    taliId: integer("tali_id").references(() => talilar.id),
     olusturma: timestamp("olusturma", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("musteriler_tckn_vkn_idx").on(t.tcknVkn), index("musteriler_ad_idx").on(t.ad)],
+  (t) => [
+    uniqueIndex("musteriler_tckn_vkn_idx").on(t.tcknVkn),
+    index("musteriler_ad_idx").on(t.ad),
+    index("musteriler_tali_idx").on(t.taliId),
+  ],
 );
 
 export const policeler = pgTable(

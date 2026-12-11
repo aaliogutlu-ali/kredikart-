@@ -10,7 +10,7 @@ import { calistir, metin, tutar } from "@/lib/eylem";
 import { bugun, tarihYaz } from "@/lib/hesap";
 import { kullaniciGerekli } from "@/lib/oturum";
 import { odemeEkle, odemeIptal } from "@/lib/servis";
-import { ekstreDetayi, islemListesi, kartEkstreleri, kartOdemeListesi, kartOzeti } from "@/lib/sorgu";
+import { ekstreDetayi, islemListesi, kartEkstreleri, kartGorebilir, kartOdemeListesi, kartOzeti } from "@/lib/sorgu";
 import { tek, type Params, type SP } from "@/lib/tip";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export default async function KartDetay({ params, searchParams }: { params: Para
   const id = Number((await params).id);
   const sp = await searchParams;
   const kart = await kartOzeti(db(), id);
-  if (!kart) notFound();
+  if (!kart || !kartGorebilir(k, kart)) notFound();
   const ekstreler = await kartEkstreleri(db(), kart);
   const seciliEkstre =
     tek(sp.ekstre) || (kart.sonEkstre.borc !== 0 ? kart.sonEkstre.ekstreTarihi : kart.acikDonem.ekstreTarihi);
@@ -96,10 +96,11 @@ export default async function KartDetay({ params, searchParams }: { params: Para
           </b>
         </div>
         <div>
-          Kullanılan
+          Ödenecek borç (toplam)
           <b>
             <Tutar k={kart.kullanilan} />
           </b>
+          <span className="soluk">limit − kullanılabilir</span>
         </div>
         <div>
           Son ekstre ({tarihYaz(kart.sonEkstre.ekstreTarihi)}) kalan

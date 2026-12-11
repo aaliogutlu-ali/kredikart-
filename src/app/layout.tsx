@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MenuLink } from "@/components/MenuLink";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { kullanicilar } from "@/db/schema";
 import { mevcutKullanici, oturumKapat } from "@/lib/oturum";
+import { temaCss } from "@/lib/tema";
 import { redirect } from "next/navigation";
 import "./globals.css";
 
@@ -19,8 +23,12 @@ export default async function Layout({
   children: React.ReactNode;
 }) {
   const k = await mevcutKullanici();
+  const tema = k
+    ? (await db().select({ tema: kullanicilar.tema }).from(kullanicilar).where(eq(kullanicilar.id, k.id)))[0]?.tema
+    : null;
   return (
     <html lang="tr">
+      <head>{tema && <style id="kullanici-temasi">{temaCss(tema)}</style>}</head>
       <body>
         <header className="ust">
           <div className="ust-ic">
@@ -39,12 +47,13 @@ export default async function Layout({
             </Link>
             {k && (
               <div className="kullanici">
-                <span className="avatar" aria-hidden>
+                <Link href="/profil" className="avatar" title="Profilim" aria-label="Profilim">
                   {k.ad.trim().charAt(0).toLocaleUpperCase("tr")}
-                </span>
+                </Link>
                 <span className="kim">
                   <b>{k.ad}</b>
                   <small>{k.rol === "yonetici" ? "Yönetici" : "Çalışan"}</small>
+                  <Link href="/profil">Profilim</Link>
                 </span>
                 <form action={cikis}>
                   <button className="ikincil kucuk" type="submit">
@@ -62,6 +71,8 @@ export default async function Layout({
                 <MenuLink href="/islemler">İşlemler</MenuLink>
                 <MenuLink href="/kartlar">Kartlar</MenuLink>
                 <MenuLink href="/musteriler">Müşteriler</MenuLink>
+                <MenuLink href="/talilar">Tali / Prodüktör</MenuLink>
+                <MenuLink href="/raporlar">Raporlar</MenuLink>
                 {k.rol === "yonetici" && (
                   <>
                     <span className="ayrac" aria-hidden />

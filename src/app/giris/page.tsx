@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Bildirim } from "@/components/Bildirim";
 import { db } from "@/db";
@@ -35,6 +36,9 @@ export default async function Giris({ searchParams }: { searchParams: SP }) {
           <input name="sifre" type="password" required />
         </label>
         <button type="submit">Giriş yap</button>
+        <Link href="/giris/sifremi-unuttum" style={{ textAlign: "center" }}>
+          Şifremi unuttum
+        </Link>
       </form>
     </div>
   );
