@@ -3,7 +3,8 @@ import { Bildirim } from "@/components/Bildirim";
 import { KartTablosu, sonOdemeDurumu } from "@/components/KartTablosu";
 import { Tutar } from "@/components/Tutar";
 import { db } from "@/db";
-import { kullaniciGerekli } from "@/lib/oturum";
+import { redirect } from "next/navigation";
+import { anaSayfa, kullaniciGerekli } from "@/lib/oturum";
 import { kartGorebilir, kartOzetleri } from "@/lib/sorgu";
 import type { SP } from "@/lib/tip";
 
@@ -11,6 +12,12 @@ export const dynamic = "force-dynamic";
 
 export default async function Pano({ searchParams }: { searchParams: SP }) {
   const k = await kullaniciGerekli();
+  const sp = await searchParams;
+  // Pano sadece yöneticiye açık; çalışan (varsa mesajıyla birlikte) yeni işlem ekranına gider.
+  if (k.rol !== "yonetici") {
+    const q = new URLSearchParams(Object.entries(sp).filter((x): x is [string, string] => typeof x[1] === "string"));
+    redirect(anaSayfa(k) + (q.size ? `?${q}` : ""));
+  }
   const kartlar = (await kartOzetleri(db())).filter((x) => x.aktif && kartGorebilir(k, x));
   const toplam = (f: (x: (typeof kartlar)[number]) => number) => kartlar.reduce((s, x) => s + f(x), 0);
   const uyarilar = kartlar.filter((x) => sonOdemeDurumu(x) || x.kullanilabilir < x.limit * 0.1);
@@ -22,7 +29,7 @@ export default async function Pano({ searchParams }: { searchParams: SP }) {
           + Yeni işlem
         </Link>
       </div>
-      <Bildirim sp={await searchParams} />
+      <Bildirim sp={sp} />
       <div className="ozet">
         <div>
           Toplam limit

@@ -4,7 +4,7 @@ import { MenuLink } from "@/components/MenuLink";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { kullanicilar } from "@/db/schema";
-import { mevcutKullanici, oturumKapat } from "@/lib/oturum";
+import { anaSayfa, mevcutKullanici, oturumKapat } from "@/lib/oturum";
 import { temaCss } from "@/lib/tema";
 import { redirect } from "next/navigation";
 import "./globals.css";
@@ -33,7 +33,7 @@ export default async function Layout({
         <header className="ust">
           <div className="ust-ic">
             <Link
-              href="/"
+              href={k ? anaSayfa(k) : "/"}
               className="logo"
               aria-label="Sakarya Tuna · Kart Takip ana sayfa"
             >
@@ -66,7 +66,7 @@ export default async function Layout({
           {k && (
             <nav className="menu" aria-label="Ana menü">
               <div className="menu-ic">
-                <MenuLink href="/">Pano</MenuLink>
+                {k.rol === "yonetici" && <MenuLink href="/">Pano</MenuLink>}
                 <MenuLink href="/islemler/yeni">Yeni işlem</MenuLink>
                 <MenuLink href="/islemler">İşlemler</MenuLink>
                 <MenuLink href="/kartlar">Kartlar</MenuLink>

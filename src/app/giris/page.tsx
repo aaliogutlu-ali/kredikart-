@@ -5,7 +5,7 @@ import { Bildirim } from "@/components/Bildirim";
 import { db } from "@/db";
 import { kullanicilar } from "@/db/schema";
 import { metin } from "@/lib/eylem";
-import { mevcutKullanici, oturumAc, sifreDogru } from "@/lib/oturum";
+import { anaSayfa, mevcutKullanici, oturumAc, sifreDogru } from "@/lib/oturum";
 import type { SP } from "@/lib/tip";
 
 async function girisYap(f: FormData) {
@@ -15,7 +15,7 @@ async function girisYap(f: FormData) {
   if (!u || !u.aktif || !(await sifreDogru(metin(f, "sifre"), u.sifreHash)))
     redirect("/giris?hata=" + encodeURIComponent("E-posta veya şifre hatalı."));
   await oturumAc(u.id);
-  redirect("/");
+  redirect(anaSayfa(u));
 }
 
 export default async function Giris({ searchParams }: { searchParams: SP }) {
