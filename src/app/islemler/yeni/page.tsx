@@ -8,7 +8,7 @@ import { bugun, tarihYaz } from "@/lib/hesap";
 import { kullaniciGerekli } from "@/lib/oturum";
 import { dovizdenTL, kurOku, tutarOku } from "@/lib/para";
 import { IsHatasi, islemEkle, type KalemGirdisi } from "@/lib/servis";
-import { islemDetayi, kartEtiketi, kartOzetleri } from "@/lib/sorgu";
+import { islemDetayi, kartEtiketi, kartGorebilir, kartOzetleri } from "@/lib/sorgu";
 import { tek, type SP } from "@/lib/tip";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +20,14 @@ function kalemleriOku(f: FormData): KalemGirdisi[] {
   return tut.map((t, i) => {
     const k = tutarOku(t);
     if (k === null) throw new IsHatasi(`${i + 1}. kalemin tutarı geçersiz.`);
-    const mId = Number.parseInt((mus[i] ?? "").split(" - ")[0], 10);
-    return { policeNo: pol[i]?.trim() || undefined, musteriId: Number.isFinite(mId) ? mId : undefined, tutar: k };
+    const m = (mus[i] ?? "").trim();
+    const secilen = /^(\d+) - /.exec(m);
+    return {
+      policeNo: pol[i]?.trim() || undefined,
+      musteriId: secilen ? Number(secilen[1]) : undefined,
+      musteriAdi: !secilen && m ? m : undefined,
+      tutar: k,
+    };
   });
 }
 
@@ -58,7 +64,13 @@ async function cekimKaydet(f: FormData) {
     "/islemler/yeni",
     (r) => ({
       yol: `/islemler/${r.id}${r.uyari ? "?uyari=" + encodeURIComponent(r.uyari) : ""}`,
-      mesaj: "İşlem kaydedildi.",
+      mesaj: [
+        "İşlem kaydedildi.",
+        r.yeniMusteriler.length ? `Yeni müşteri kaydı açıldı: ${r.yeniMusteriler.join(", ")}.` : "",
+        r.yeniPoliceler.length ? `Yeni poliçe kaydı açıldı: ${r.yeniPoliceler.join(", ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     }),
   );
 }
@@ -96,7 +108,7 @@ export default async function YeniIslem({ searchParams }: { searchParams: SP }) 
 
   if (iadeId) {
     const asil = await islemDetayi(db(), iadeId);
-    if (!asil || asil.tur !== "cekim" || asil.iptal) return <div className="kutu">İade edilecek çekim bulunamadı.</div>;
+    if (!asil || asil.tur !== "cekim" || asil.iptal || !kartGorebilir(k, asil.kart)) return <div className="kutu">İade edilecek çekim bulunamadı.</div>;
     const iadeEdilen = asil.iadeler.filter((x) => !x.iptal).reduce((s, x) => s + x.tutar, 0);
     return (
       <>
@@ -132,7 +144,7 @@ export default async function YeniIslem({ searchParams }: { searchParams: SP }) 
     );
   }
 
-  const kartlar = (await kartOzetleri(db())).filter((x) => x.aktif);
+  const kartlar = (await kartOzetleri(db())).filter((x) => x.aktif && kartGorebilir(k, x));
   return (
     <>
       <h1>Yeni işlem (karttan çekim)</h1>

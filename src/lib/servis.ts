@@ -1,5 +1,7 @@
 // Kayıt ekleme, değiştirme ve iptal işlemleri. Her yazma işlemi değişiklik kaydına düşer.
-import { and, eq, sql } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
+import bcrypt from "bcryptjs";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import {
   degisiklikKaydi,
@@ -10,10 +12,13 @@ import {
   kullanicilar,
   musteriler,
   policeler,
+  sifreSifirlamalar,
   tahsilatlar,
   taksitler,
+  talilar,
 } from "@/db/schema";
 import { bugun, ilkEkstreTarihi, taksitPlani, type Tarih } from "./hesap";
+import { temaTemizle, type Tema } from "./tema";
 import { kartOzeti } from "./sorgu";
 
 export type Oturum = { id: number; ad: string; rol: "yonetici" | "calisan" };
@@ -102,6 +107,103 @@ export async function kullaniciGuncelle(
   });
 }
 
+// ---------- Profil: tema ve şifre ----------
+
+export async function temaKaydet(db: Db, k: Oturum, tema: Tema) {
+  const v = temaTemizle(tema);
+  await db.update(kullanicilar).set({ tema: v }).where(eq(kullanicilar.id, k.id));
+  return v;
+}
+
+export function sifreKurali(sifre: string) {
+  if (sifre.length < 8) throw new IsHatasi("Yeni şifre en az 8 karakter olmalı.");
+  if (!/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(sifre) || !/\d/.test(sifre))
+    throw new IsHatasi("Yeni şifre en az bir harf ve bir rakam içermeli.");
+}
+
+/**
+ * Şifre değiştirme iki onayla yapılır: 1) mevcut şifre doğrulanır, 2) yeni şifre iki kez aynı girilir.
+ */
+export async function sifreDegistir(db: Db, k: Oturum, g: { mevcut: string; yeni: string; yeniTekrar: string }) {
+  const [u] = await db.select().from(kullanicilar).where(eq(kullanicilar.id, k.id));
+  if (!u) throw new IsHatasi("Kullanıcı bulunamadı.");
+  if (!(await bcrypt.compare(g.mevcut, u.sifreHash))) throw new IsHatasi("Mevcut şifre hatalı.");
+  if (g.yeni !== g.yeniTekrar) throw new IsHatasi("Yeni şifre ile tekrarı aynı değil.");
+  if (g.yeni === g.mevcut) throw new IsHatasi("Yeni şifre mevcut şifreden farklı olmalı.");
+  sifreKurali(g.yeni);
+  const sifreHash = await bcrypt.hash(g.yeni, 10);
+  await db.transaction(async (tx) => {
+    await tx.update(kullanicilar).set({ sifreHash }).where(eq(kullanicilar.id, k.id));
+    await kaydet(tx, k, "kullanicilar", k.id, "sifre_degistir", null, { sifre: "kullanıcı değiştirdi" });
+  });
+  return { eposta: u.eposta, ad: u.ad };
+}
+
+const SIFIRLAMA_SURE_DK = 60;
+const ozet = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/**
+ * "Şifremi unuttum": aktif kullanıcı için tek kullanımlık, 60 dakika geçerli sıfırlama token'ı üretir.
+ * Kullanıcı yoksa veya son 2 dakikada istek yapıldıysa null döner (dışarıya fark gösterilmez).
+ */
+export async function sifirlamaBaslat(db: Db, eposta: string) {
+  const [u] = await db
+    .select()
+    .from(kullanicilar)
+    .where(eq(kullanicilar.eposta, eposta.trim().toLowerCase()));
+  if (!u || !u.aktif) return null;
+  const [yakin] = await db
+    .select({ id: sifreSifirlamalar.id })
+    .from(sifreSifirlamalar)
+    .where(
+      and(eq(sifreSifirlamalar.kullaniciId, u.id), gt(sifreSifirlamalar.olusturma, new Date(Date.now() - 2 * 60_000))),
+    );
+  if (yakin) return null;
+  const token = randomBytes(32).toString("base64url");
+  await db.insert(sifreSifirlamalar).values({
+    kullaniciId: u.id,
+    tokenOzet: ozet(token),
+    sonGecerlilik: new Date(Date.now() + SIFIRLAMA_SURE_DK * 60_000),
+  });
+  return { token, ad: u.ad, eposta: u.eposta, sureDk: SIFIRLAMA_SURE_DK };
+}
+
+/** Token geçerliyse kullanıcının id'sini döner. */
+export async function sifirlamaGecerli(db: Db, token: string) {
+  if (!token) return null;
+  const [r] = await db
+    .select({ id: sifreSifirlamalar.id, kullaniciId: sifreSifirlamalar.kullaniciId })
+    .from(sifreSifirlamalar)
+    .innerJoin(kullanicilar, eq(kullanicilar.id, sifreSifirlamalar.kullaniciId))
+    .where(
+      and(
+        eq(sifreSifirlamalar.tokenOzet, ozet(token)),
+        isNull(sifreSifirlamalar.kullanildi),
+        gt(sifreSifirlamalar.sonGecerlilik, new Date()),
+        eq(kullanicilar.aktif, true),
+      ),
+    );
+  return r ?? null;
+}
+
+export async function sifirlamaTamamla(db: Db, token: string, yeni: string, yeniTekrar: string) {
+  const r = await sifirlamaGecerli(db, token);
+  if (!r) throw new IsHatasi("Bağlantının süresi dolmuş veya daha önce kullanılmış. Yeni bağlantı isteyin.");
+  if (yeni !== yeniTekrar) throw new IsHatasi("Yeni şifre ile tekrarı aynı değil.");
+  sifreKurali(yeni);
+  const sifreHash = await bcrypt.hash(yeni, 10);
+  await db.transaction(async (tx) => {
+    await tx.update(kullanicilar).set({ sifreHash }).where(eq(kullanicilar.id, r.kullaniciId));
+    // Bu kullanıcının açık tüm bağlantıları geçersiz olur.
+    await tx
+      .update(sifreSifirlamalar)
+      .set({ kullanildi: new Date() })
+      .where(and(eq(sifreSifirlamalar.kullaniciId, r.kullaniciId), isNull(sifreSifirlamalar.kullanildi)));
+    await kaydet(tx, null, "kullanicilar", r.kullaniciId, "sifre_sifirla", null, { sifre: "e-posta bağlantısıyla sıfırlandı" });
+  });
+  return r.kullaniciId;
+}
+
 // ---------- Kartlar ----------
 
 export type KartGirdisi = {
@@ -151,6 +253,66 @@ export async function kartGuncelle(db: Db, k: Oturum, id: number, g: KartGirdisi
   });
 }
 
+/** Kartın çalışanlara görünüp görünmeyeceğini değiştirir (sadece yönetici). */
+export async function kartGorunurlukDegistir(db: Db, k: Oturum, id: number, gorunur: boolean) {
+  yoneticiGerekli(k);
+  return db.transaction(async (tx) => {
+    const [eski] = await tx.select({ g: kartlar.calisanaGorunur }).from(kartlar).where(eq(kartlar.id, id));
+    if (!eski) throw new IsHatasi("Kart bulunamadı.");
+    if (eski.g === gorunur) return;
+    await tx.update(kartlar).set({ calisanaGorunur: gorunur }).where(eq(kartlar.id, id));
+    await kaydet(tx, k, "kartlar", id, "gorunurluk", { calisanaGorunur: eski.g }, { calisanaGorunur: gorunur });
+  });
+}
+
+// ---------- Tali / prodüktörler ----------
+
+export type TaliGirdisi = {
+  ad: string;
+  tur: "tali" | "produktor";
+  yetkili: string;
+  telefon: string;
+  eposta: string;
+  notlar: string;
+  aktif: boolean;
+};
+
+function taliTemizle(g: TaliGirdisi) {
+  if (!g.ad.trim()) throw new IsHatasi("Tali / prodüktör adı zorunlu.");
+  return { ...g, ad: g.ad.trim(), tur: g.tur === "produktor" ? ("produktor" as const) : ("tali" as const) };
+}
+
+export async function taliEkle(db: Db, k: Oturum, g: TaliGirdisi) {
+  yoneticiGerekli(k);
+  const v = taliTemizle(g);
+  return db.transaction(async (tx) => {
+    const [var_] = await tx
+      .select({ id: talilar.id })
+      .from(talilar)
+      .where(sql`lower(${talilar.ad}) = lower(${v.ad})`);
+    if (var_) throw new IsHatasi("Bu adla bir tali / prodüktör zaten var.");
+    const [r] = await tx.insert(talilar).values(v).returning({ id: talilar.id });
+    await kaydet(tx, k, "talilar", r.id, "ekle", null, v);
+    return r.id;
+  });
+}
+
+export async function taliGuncelle(db: Db, k: Oturum, id: number, g: TaliGirdisi) {
+  yoneticiGerekli(k);
+  const v = taliTemizle(g);
+  return db.transaction(async (tx) => {
+    const [eski] = await tx.select().from(talilar).where(eq(talilar.id, id));
+    if (!eski) throw new IsHatasi("Tali / prodüktör bulunamadı.");
+    const [var_] = await tx
+      .select({ id: talilar.id })
+      .from(talilar)
+      .where(and(sql`lower(${talilar.ad}) = lower(${v.ad})`, sql`${talilar.id} <> ${id}`));
+    if (var_) throw new IsHatasi("Bu adla başka bir tali / prodüktör var.");
+    await tx.update(talilar).set(v).where(eq(talilar.id, id));
+    await kaydet(tx, k, "talilar", id, "guncelle", eski, v);
+  });
+}
+
 // ---------- Müşteriler ve poliçeler ----------
 
 export type MusteriGirdisi = {
@@ -161,13 +323,21 @@ export type MusteriGirdisi = {
   adres: string;
   notlar: string;
   acilisBakiye?: number;
+  /** Portföy kaynağı (tali / prodüktör); boş = doğrudan. */
+  taliId?: number | null;
 };
 
 function musteriTemizle(g: MusteriGirdisi) {
   if (!g.ad.trim()) throw new IsHatasi("Müşteri adı zorunlu.");
   const tckn = g.tcknVkn.replace(/\s/g, "");
   if (tckn && !/^\d{10,11}$/.test(tckn)) throw new IsHatasi("TCKN 11, VKN 10 rakam olmalı.");
-  return { ...g, ad: g.ad.trim(), tcknVkn: tckn || null };
+  return { ...g, ad: g.ad.trim().replace(/\s+/g, " "), tcknVkn: tckn || null, taliId: g.taliId || null };
+}
+
+async function taliKontrol(tx: Tx | Db, taliId: number | null) {
+  if (!taliId) return;
+  const [t] = await tx.select({ id: talilar.id }).from(talilar).where(eq(talilar.id, taliId));
+  if (!t) throw new IsHatasi("Seçilen tali / prodüktör bulunamadı.");
 }
 
 export async function musteriEkle(db: Db, k: Oturum, g: MusteriGirdisi) {
@@ -177,6 +347,7 @@ export async function musteriEkle(db: Db, k: Oturum, g: MusteriGirdisi) {
     const [var_] = await db.select({ id: musteriler.id }).from(musteriler).where(eq(musteriler.tcknVkn, v.tcknVkn));
     if (var_) throw new IsHatasi("Bu TCKN/VKN ile kayıtlı bir müşteri zaten var.");
   }
+  await taliKontrol(db, v.taliId);
   return db.transaction(async (tx) => {
     const [r] = await tx.insert(musteriler).values(v).returning({ id: musteriler.id });
     await kaydet(tx, k, "musteriler", r.id, "ekle", null, v);
@@ -190,6 +361,7 @@ export async function musteriGuncelle(db: Db, k: Oturum, id: number, g: MusteriG
     const [eski] = await tx.select().from(musteriler).where(eq(musteriler.id, id));
     if (!eski) throw new IsHatasi("Müşteri bulunamadı.");
     if (k.rol !== "yonetici") v.acilisBakiye = eski.acilisBakiye;
+    await taliKontrol(tx, v.taliId);
     if (v.tcknVkn) {
       const [var_] = await tx
         .select({ id: musteriler.id })
@@ -225,9 +397,74 @@ export async function policeEkle(db: Db, k: Oturum, g: PoliceGirdisi) {
   });
 }
 
+/**
+ * Müşteri sayfası dışından poliçe ekleme: müşteri listeden seçilir veya adı yazılır;
+ * adıyla kayıtlı müşteri yoksa müşteri kaydı otomatik açılır.
+ */
+export async function policeVeMusteriEkle(
+  db: Db,
+  k: Oturum,
+  g: Omit<PoliceGirdisi, "musteriId"> & { musteriId?: number; musteriAdi?: string },
+): Promise<{ policeId: number; musteriId: number; yeniMusteri: boolean }> {
+  const policeNo = g.policeNo.trim();
+  if (!policeNo) throw new IsHatasi("Poliçe no zorunlu.");
+  return db.transaction(async (tx) => {
+    const [var_] = await tx.select({ id: policeler.id }).from(policeler).where(eq(policeler.policeNo, policeNo));
+    if (var_) throw new IsHatasi("Bu poliçe no zaten kayıtlı.");
+    const yeniler: string[] = [];
+    const musteriId = await musteriBulVeyaAc(tx, k, { musteriId: g.musteriId, musteriAdi: g.musteriAdi, tutar: 0 }, 0, yeniler);
+    if (!musteriId) throw new IsHatasi("Müşteri adı yazılmalı.");
+    const v = {
+      policeNo,
+      musteriId,
+      sigortaSirketi: g.sigortaSirketi,
+      brans: g.brans,
+      baslangic: g.baslangic,
+      bitis: g.bitis,
+      prim: g.prim,
+    };
+    const [r] = await tx.insert(policeler).values(v).returning({ id: policeler.id });
+    await kaydet(tx, k, "policeler", r.id, "ekle", null, v);
+    return { policeId: r.id, musteriId, yeniMusteri: yeniler.length > 0 };
+  });
+}
+
 // ---------- İşlemler ----------
 
-export type KalemGirdisi = { policeNo?: string; musteriId?: number; tutar: number };
+/**
+ * İşlem kalemi. Poliçe no kayıtlı değilse poliçe, yazılan müşteriye otomatik açılır;
+ * müşteri de kayıtlı değilse (adıyla bulunamazsa) müşteri kaydı otomatik oluşturulur.
+ */
+export type KalemGirdisi = { policeNo?: string; musteriId?: number; musteriAdi?: string; tutar: number };
+
+/** Kalemdeki müşteriyi id veya adıyla bulur; adıyla bulunamazsa yeni müşteri açar. */
+async function musteriBulVeyaAc(
+  tx: Tx,
+  k: Oturum,
+  kl: KalemGirdisi,
+  sira: number,
+  yeniler: string[],
+): Promise<number | null> {
+  if (kl.musteriId) {
+    const [m] = await tx.select({ id: musteriler.id }).from(musteriler).where(eq(musteriler.id, kl.musteriId));
+    if (!m) throw new IsHatasi(`${sira}. kalemdeki müşteri bulunamadı.`);
+    return m.id;
+  }
+  const ad = kl.musteriAdi?.trim().replace(/\s+/g, " ");
+  if (!ad) return null;
+  const bulunan = await tx
+    .select({ id: musteriler.id })
+    .from(musteriler)
+    .where(sql`lower(${musteriler.ad}) = lower(${ad})`)
+    .limit(2);
+  if (bulunan.length > 1)
+    throw new IsHatasi(`"${ad}" adıyla birden fazla müşteri var; ${sira > 0 ? sira + ". kalemde " : ""}müşteriyi listeden seçin.`);
+  if (bulunan.length === 1) return bulunan[0].id;
+  const [r] = await tx.insert(musteriler).values({ ad }).returning({ id: musteriler.id });
+  await kaydet(tx, k, "musteriler", r.id, "ekle", null, { ad, otomatik: "işlem girişinde açıldı" });
+  yeniler.push(ad);
+  return r.id;
+}
 
 export type IslemGirdisi = {
   tarih: string;
@@ -250,25 +487,36 @@ export type IslemGirdisi = {
 /** Kalemlerdeki poliçe no / müşteri bilgisini çözer ve kurallara göre doğrular. */
 async function kalemleriCoz(tx: Tx, k: Oturum, kalemler: KalemGirdisi[], toplam: number) {
   if (!kalemler.length) throw new IsHatasi("En az bir kalem (poliçe veya müşteri) girilmeli.");
+  const t = kalemler.reduce((s, x) => s + x.tutar, 0);
+  if (t !== toplam) throw new IsHatasi("Kalemlerin toplamı işlem tutarına eşit olmalı.");
   const sonuc: { policeId: number | null; musteriId: number; tutar: number }[] = [];
+  const yeniMusteriler: string[] = [];
+  const yeniPoliceler: string[] = [];
   for (const [i, kl] of kalemler.entries()) {
     pozitif(kl.tutar, `${i + 1}. kalemin tutarı`);
     const no = kl.policeNo?.trim();
     if (no) {
       const [p] = await tx.select().from(policeler).where(eq(policeler.policeNo, no));
-      if (!p) throw new IsHatasi(`${no} numaralı poliçe bulunamadı. Önce poliçeyi müşteriye ekleyin.`);
-      sonuc.push({ policeId: p.id, musteriId: p.musteriId, tutar: kl.tutar });
+      if (p) {
+        sonuc.push({ policeId: p.id, musteriId: p.musteriId, tutar: kl.tutar });
+        continue;
+      }
+      // Yeni poliçe: müşterisi yazılmalı; müşteri kayıtlı değilse otomatik açılır.
+      const musteriId = await musteriBulVeyaAc(tx, k, kl, i + 1, yeniMusteriler);
+      if (!musteriId)
+        throw new IsHatasi(`${no} numaralı poliçe kayıtlı değil. Yeni poliçe için ${i + 1}. kalemde müşteri adını yazın.`);
+      const [r] = await tx.insert(policeler).values({ policeNo: no, musteriId }).returning({ id: policeler.id });
+      await kaydet(tx, k, "policeler", r.id, "ekle", null, { policeNo: no, musteriId, otomatik: "işlem girişinde açıldı" });
+      yeniPoliceler.push(no);
+      sonuc.push({ policeId: r.id, musteriId, tutar: kl.tutar });
     } else {
       if (k.rol !== "yonetici") throw new IsHatasi(`${i + 1}. kalem için poliçe no zorunlu.`);
-      if (!kl.musteriId) throw new IsHatasi(`${i + 1}. kalem için poliçe no veya müşteri seçilmeli.`);
-      const [m] = await tx.select({ id: musteriler.id }).from(musteriler).where(eq(musteriler.id, kl.musteriId));
-      if (!m) throw new IsHatasi(`${i + 1}. kalemdeki müşteri bulunamadı.`);
-      sonuc.push({ policeId: null, musteriId: m.id, tutar: kl.tutar });
+      const musteriId = await musteriBulVeyaAc(tx, k, kl, i + 1, yeniMusteriler);
+      if (!musteriId) throw new IsHatasi(`${i + 1}. kalem için poliçe no veya müşteri girilmeli.`);
+      sonuc.push({ policeId: null, musteriId, tutar: kl.tutar });
     }
   }
-  const t = sonuc.reduce((s, x) => s + x.tutar, 0);
-  if (t !== toplam) throw new IsHatasi("Kalemlerin toplamı işlem tutarına eşit olmalı.");
-  return sonuc;
+  return { kalemler: sonuc, yeniMusteriler, yeniPoliceler };
 }
 
 /** Bir tutarı mevcut kalemlere oranla dağıtır; kuruş farkı ilk kaleme eklenir. */
@@ -279,7 +527,9 @@ function oranlaDagit<T extends { tutar: number }>(kalemler: T[], tutar: number):
   return kalemler.map((x, i) => ({ ...x, pay: paylar[i] }));
 }
 
-export async function islemEkle(db: Db, k: Oturum, g: IslemGirdisi): Promise<{ id: number; uyari?: string }> {
+export type IslemSonucu = { id: number; uyari?: string; yeniMusteriler: string[]; yeniPoliceler: string[] };
+
+export async function islemEkle(db: Db, k: Oturum, g: IslemGirdisi): Promise<IslemSonucu> {
   tarihKontrol(g.tarih);
   pozitif(g.tutar, "Tutar");
   if (g.acilis) {
@@ -294,10 +544,13 @@ export async function islemEkle(db: Db, k: Oturum, g: IslemGirdisi): Promise<{ i
     pozitif(g.kur, "Kur");
   }
 
+  const yeniMusteriler: string[] = [];
+  const yeniPoliceler: string[] = [];
   const id = await db.transaction(async (tx) => {
     const [kart] = await tx.select().from(kartlar).where(eq(kartlar.id, g.kartId));
     if (!kart) throw new IsHatasi("Kart bulunamadı.");
     if (!kart.aktif) throw new IsHatasi("Bu kart pasif, işlem girilemez.");
+    if (k.rol !== "yonetici" && !kart.calisanaGorunur) throw new IsHatasi("Bu karta işlem giremezsiniz.");
 
     let kalemler: { policeId: number | null; musteriId: number; tutar: number }[] = [];
     let plan;
@@ -321,7 +574,10 @@ export async function islemEkle(db: Db, k: Oturum, g: IslemGirdisi): Promise<{ i
     } else if (g.acilis) {
       plan = taksitPlani(g.tutar, g.taksitSayisi, g.tarih, kart.kesimGunu, g.ilkEkstre);
     } else {
-      kalemler = await kalemleriCoz(tx, k, g.kalemler, g.tutar);
+      const c = await kalemleriCoz(tx, k, g.kalemler, g.tutar);
+      kalemler = c.kalemler;
+      yeniMusteriler.push(...c.yeniMusteriler);
+      yeniPoliceler.push(...c.yeniPoliceler);
       plan = taksitPlani(g.tutar, g.taksitSayisi, g.tarih, kart.kesimGunu);
     }
 
@@ -360,9 +616,14 @@ export async function islemEkle(db: Db, k: Oturum, g: IslemGirdisi): Promise<{ i
   if (g.tur === "cekim" && !g.acilis) {
     const ozet = await kartOzeti(db, g.kartId);
     if (ozet && ozet.kullanilabilir < 0)
-      return { id, uyari: "Dikkat: bu işlemle kartın kullanılabilir limiti eksiye düştü." };
+      return {
+        id,
+        uyari: "Dikkat: bu işlemle kartın kullanılabilir limiti eksiye düştü.",
+        yeniMusteriler,
+        yeniPoliceler,
+      };
   }
-  return { id };
+  return { id, yeniMusteriler, yeniPoliceler };
 }
 
 /** Kaydı iptal etmeye yetkisi var mı? Yönetici her kaydı, çalışan kendi girdiğini aynı gün iptal edebilir. */
@@ -414,8 +675,11 @@ export async function odemeEkle(db: Db, k: Oturum, g: OdemeGirdisi) {
   if (g.tur !== "serbest") tarihKontrol(g.ekstreTarihi ?? "", "Ekstre dönemi");
   const v = { ...g, ekstreTarihi: g.tur === "serbest" ? null : g.ekstreTarihi, aciklama: g.aciklama.trim(), olusturanId: k.id };
   return db.transaction(async (tx) => {
-    const [kart] = await tx.select({ id: kartlar.id }).from(kartlar).where(eq(kartlar.id, g.kartId));
-    if (!kart) throw new IsHatasi("Kart bulunamadı.");
+    const [kart] = await tx
+      .select({ id: kartlar.id, g: kartlar.calisanaGorunur })
+      .from(kartlar)
+      .where(eq(kartlar.id, g.kartId));
+    if (!kart || (k.rol !== "yonetici" && !kart.g)) throw new IsHatasi("Kart bulunamadı.");
     const [r] = await tx.insert(kartOdemeleri).values(v).returning({ id: kartOdemeleri.id });
     await kaydet(tx, k, "kart_odemeleri", r.id, "ekle", null, v);
     return r.id;

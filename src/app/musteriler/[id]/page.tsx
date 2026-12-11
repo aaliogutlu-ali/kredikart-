@@ -13,7 +13,7 @@ import { musteriFormunuOku } from "@/lib/musteriForm";
 import { kullaniciGerekli } from "@/lib/oturum";
 import { tutarYaz } from "@/lib/para";
 import { musteriGuncelle, policeEkle, tahsilatEkle, tahsilatIptal } from "@/lib/servis";
-import { musteriEkstresi, musteriPoliceleri } from "@/lib/sorgu";
+import { musteriEkstresi, musteriPoliceleri, TALI_TURU, taliListesi } from "@/lib/sorgu";
 import type { Params, SP } from "@/lib/tip";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,12 @@ export default async function MusteriDetay({ params, searchParams }: { params: P
   const id = Number((await params).id);
   const [m] = await db().select().from(musteriler).where(eq(musteriler.id, id));
   if (!m) notFound();
-  const [ekstre, policeler] = await Promise.all([musteriEkstresi(db(), id), musteriPoliceleri(db(), id)]);
+  const [ekstre, policeler, { liste: talilar }] = await Promise.all([
+    musteriEkstresi(db(), id),
+    musteriPoliceleri(db(), id),
+    taliListesi(db()),
+  ]);
+  const tali = talilar.find((t) => t.id === m.taliId);
   const bakiye = ekstre.at(-1)?.bakiye ?? m.acilisBakiye;
   const yol = `/musteriler/${id}`;
 
@@ -78,6 +83,16 @@ export default async function MusteriDetay({ params, searchParams }: { params: P
       <p className="soluk">
         {m.tcknVkn ? `TCKN/VKN ${m.tcknVkn} · ` : ""}
         {m.telefon} {m.eposta}
+      </p>
+      <p>
+        Portföy kaynağı:{" "}
+        {tali ? (
+          <Link href={`/talilar/${tali.id}`}>
+            {tali.ad} ({TALI_TURU[tali.tur]})
+          </Link>
+        ) : (
+          <b>Doğrudan (ofis)</b>
+        )}
       </p>
       <Bildirim sp={await searchParams} />
       <div className="ozet">
@@ -225,7 +240,13 @@ export default async function MusteriDetay({ params, searchParams }: { params: P
 
       <details style={{ marginTop: 12 }}>
         <summary>Müşteri bilgilerini düzenle</summary>
-        <MusteriFormu eylem={guncelle} m={m} yonetici={k.rol === "yonetici"} dugme="Değişiklikleri kaydet" />
+        <MusteriFormu
+          eylem={guncelle}
+          m={m}
+          yonetici={k.rol === "yonetici"}
+          dugme="Değişiklikleri kaydet"
+          talilar={talilar}
+        />
       </details>
     </>
   );

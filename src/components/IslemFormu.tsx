@@ -36,6 +36,7 @@ function KalemSatiri({
 }) {
   const policeOneri = useOneriler(kalem.policeNo, "police");
   const musteriOneri = useOneriler(kalem.musteri, "musteri");
+  const kayitliPolice = policeOneri.find((p) => p.policeNo === kalem.policeNo.trim());
   return (
     <div className="satir" style={{ marginBottom: 8 }}>
       <label style={{ flex: 2 }}>
@@ -55,25 +56,25 @@ function KalemSatiri({
           ))}
         </datalist>
       </label>
-      {yonetici && (
-        <label style={{ flex: 2 }}>
-          veya müşteri (poliçesiz)
-          <input
-            name="kalemMusteri"
-            list={`musteri-${i}`}
-            value={kalem.musteri}
-            placeholder="Ad yazıp seçin"
-            readOnly={!!kalem.policeNo}
-            onChange={(e) => degistir({ ...kalem, musteri: e.target.value })}
-          />
-          <datalist id={`musteri-${i}`}>
-            {musteriOneri.map((m) => (
-              <option key={m.id} value={`${m.id} - ${m.ad}`} />
-            ))}
-          </datalist>
-        </label>
-      )}
-      {!yonetici && <input type="hidden" name="kalemMusteri" value="" />}
+      <label style={{ flex: 2 }}>
+        Müşteri {kayitliPolice ? "(poliçeden)" : yonetici ? "(yeni poliçe veya poliçesiz)" : "(yeni poliçe ise)"}
+        <input
+          name="kalemMusteri"
+          list={`musteri-${i}`}
+          value={kayitliPolice ? "" : kalem.musteri}
+          placeholder={kayitliPolice ? `${kayitliPolice.musteri} (kayıtlı poliçe)` : "Ad yazın veya listeden seçin"}
+          readOnly={!!kayitliPolice}
+          onChange={(e) => degistir({ ...kalem, musteri: e.target.value })}
+        />
+        <datalist id={`musteri-${i}`}>
+          {musteriOneri.map((m) => (
+            <option key={m.id} value={`${m.id} - ${m.ad}`} />
+          ))}
+        </datalist>
+        {!kayitliPolice && kalem.musteri.trim() && !/^\d+ - /.test(kalem.musteri) && (
+          <small className="soluk">Bu adla kayıtlı müşteri yoksa otomatik açılır.</small>
+        )}
+      </label>
       <label style={{ flex: 1 }}>
         Tutar (TL)
         <input
@@ -215,7 +216,10 @@ export function IslemFormu({
       )}
 
       <h2>Poliçeler</h2>
-      <p className="soluk">Bir çekim birden fazla poliçeye bölünebilir. Kalemlerin toplamı işlem tutarına eşit olmalı.</p>
+      <p className="soluk">
+        Bir çekim birden fazla poliçeye bölünebilir. Kalemlerin toplamı işlem tutarına eşit olmalı. Poliçe kayıtlı değilse
+        müşteri adını yazın: poliçe o müşteriye, müşteri de kayıtlı değilse yeni müşteri kaydıyla birlikte otomatik açılır.
+      </p>
       {kalemler.map((k, i) => (
         <KalemSatiri
           key={i}

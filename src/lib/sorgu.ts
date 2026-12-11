@@ -1,5 +1,5 @@
 // Okuma sorguları: limit, ekstre, cari bakiye ve listeler.
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import {
   degisiklikKaydi,
@@ -12,6 +12,7 @@ import {
   policeler,
   tahsilatlar,
   taksitler,
+  talilar,
 } from "@/db/schema";
 import { asgariTutar, bugun, ekstreKaydir, ilkEkstreTarihi, limitHesapla, sonOdemeTarihi, type Tarih } from "./hesap";
 
@@ -21,6 +22,11 @@ export type Kart = typeof kartlar.$inferSelect;
 
 export function kartEtiketi(k: Pick<Kart, "banka" | "kartAdi" | "son4" | "sahipAdi">) {
   return `${k.banka}${k.kartAdi ? " " + k.kartAdi : ""} •${k.son4} (${k.sahipAdi})`;
+}
+
+/** Çalışan sadece yöneticinin görünür bıraktığı kartları görür. */
+export function kartGorebilir(k: { rol: string }, kart: Pick<Kart, "calisanaGorunur">) {
+  return k.rol === "yonetici" || kart.calisanaGorunur;
 }
 
 /** Kart başına çekim, iade ve ödeme toplamları. */
@@ -216,7 +222,15 @@ export async function kartOdemeListesi(db: Db, kartId: number) {
     .limit(200);
 }
 
-export type IslemFiltre = { kartId?: number; musteriId?: number; baslangic?: string; bitis?: string; limit?: number };
+export type IslemFiltre = {
+  kartId?: number;
+  musteriId?: number;
+  baslangic?: string;
+  bitis?: string;
+  limit?: number;
+  /** true ise sadece çalışanlara görünür kartların işlemleri. */
+  sadeceGorunur?: boolean;
+};
 
 export async function islemListesi(db: Db, f: IslemFiltre = {}) {
   const musteriKosul = f.musteriId
@@ -253,6 +267,7 @@ export async function islemListesi(db: Db, f: IslemFiltre = {}) {
     .where(
       and(
         f.kartId ? eq(islemler.kartId, f.kartId) : undefined,
+        f.sadeceGorunur ? eq(kartlar.calisanaGorunur, true) : undefined,
         musteriKosul,
         f.baslangic ? sql`${islemler.tarih} >= ${f.baslangic}` : undefined,
         f.bitis ? sql`${islemler.tarih} <= ${f.bitis}` : undefined,
@@ -292,7 +307,8 @@ const bakiyeIfadesi = sql<string>`"musteriler"."acilis_bakiye"
   + coalesce((select sum(case when i.tur = 'cekim' then k.tutar else -k.tutar end) from ${islemKalemleri} k join ${islemler} i on i.id = k.islem_id where k.musteri_id = ${M_ID} and not i.iptal), 0)
   - coalesce((select sum(t.tutar) from ${tahsilatlar} t where t.musteri_id = ${M_ID} and not t.iptal), 0)`;
 
-export async function musteriListesi(db: Db, arama = "", limit = 300) {
+/** taliId: sayı = o talinin müşterileri, 0 = doğrudan (talisiz) müşteriler, undefined = hepsi. */
+export async function musteriListesi(db: Db, arama = "", limit = 300, taliId?: number) {
   const a = arama.trim();
   return db
     .select({
@@ -300,17 +316,23 @@ export async function musteriListesi(db: Db, arama = "", limit = 300) {
       ad: musteriler.ad,
       tcknVkn: musteriler.tcknVkn,
       telefon: musteriler.telefon,
+      taliId: musteriler.taliId,
+      tali: talilar.ad,
       bakiye: bakiyeIfadesi,
     })
     .from(musteriler)
+    .leftJoin(talilar, eq(talilar.id, musteriler.taliId))
     .where(
-      a
+      and(
+        taliId === undefined ? undefined : taliId === 0 ? isNull(musteriler.taliId) : eq(musteriler.taliId, taliId),
+        a
         ? or(
             ilike(musteriler.ad, `%${a}%`),
             ilike(musteriler.tcknVkn, `%${a}%`),
             sql`exists (select 1 from ${policeler} p where p.musteri_id = ${M_ID} and p.police_no ilike ${"%" + a + "%"})`,
           )
         : undefined,
+      ),
     )
     .orderBy(musteriler.ad)
     .limit(limit)
@@ -439,4 +461,30 @@ export async function degisiklikListesi(db: Db, limit = 300) {
     .leftJoin(kullanicilar, eq(kullanicilar.id, degisiklikKaydi.kullaniciId))
     .orderBy(desc(degisiklikKaydi.id))
     .limit(limit);
+}
+
+export type Tali = typeof talilar.$inferSelect;
+
+export const TALI_TURU = { tali: "Tali acente", produktor: "Prodüktör" } as const;
+
+/** Tali / prodüktörler, müşteri sayısı ve müşterilerinin toplam cari bakiyesiyle. */
+export async function taliListesi(db: Db, sadeceAktif = false) {
+  const liste = await db
+    .select()
+    .from(talilar)
+    .where(sadeceAktif ? eq(talilar.aktif, true) : undefined)
+    .orderBy(desc(talilar.aktif), asc(talilar.ad));
+  const say = await db
+    .select({
+      taliId: musteriler.taliId,
+      adet: sql<string>`count(*)`,
+      bakiye: sql<string>`coalesce(sum(${bakiyeIfadesi}), 0)`,
+    })
+    .from(musteriler)
+    .groupBy(musteriler.taliId);
+  const m = new Map(say.map((r) => [r.taliId ?? 0, { adet: n(r.adet), bakiye: n(r.bakiye) }]));
+  return {
+    liste: liste.map((t) => ({ ...t, ...(m.get(t.id) ?? { adet: 0, bakiye: 0 }) })),
+    dogrudan: m.get(0) ?? { adet: 0, bakiye: 0 },
+  };
 }

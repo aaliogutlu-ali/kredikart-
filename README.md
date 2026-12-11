@@ -42,6 +42,17 @@ Ayrıntılı kurallar: [Veri yapısı ve yetkiler dokümanı](https://claude.ai/
 
 Sonraki her değişiklik `main` dalına birleştirildiğinde Vercel otomatik olarak yeniden yayına alır.
 
+### Şifremi unuttum e-postası (isteğe bağlı)
+
+Giriş ekranındaki "Şifremi unuttum" bağlantısı, kayıtlı e-postaya tek kullanımlık ve 60 dakika geçerli bir sıfırlama
+bağlantısı gönderir (şifreler okunamaz biçimde saklandığı için mevcut şifre gönderilemez). Vercel'de şu değişkenlerden
+birini ayarlayın:
+
+- **Resend:** `RESEND_API_KEY` ve `EPOSTA_GONDEREN` (ör. `Kart Takip <bildirim@alanadiniz.com>`; alan adı Resend'de doğrulanmalı)
+- **Şirket e-posta hesabı (SMTP):** `SMTP_HOST`, `SMTP_PORT` (587 veya 465), `SMTP_KULLANICI`, `SMTP_SIFRE` ve `EPOSTA_GONDEREN`
+
+Ayarlanmazsa ekran, şifrenin yönetici tarafından Kullanıcılar sayfasından yenilenebileceğini söyler.
+
 > Müşterilerin TCKN/VKN bilgisi kişisel veridir. Veritabanı ve uygulamanın AB bölgesinde (Frankfurt) olması ve
 > GitHub deposunun **private** tutulması önerilir.
 
