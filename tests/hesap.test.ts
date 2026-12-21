@@ -23,6 +23,10 @@ describe("ekstre tarihleri", () => {
     expect(kesimTarihi(2026, 2, 31)).toBe("2026-02-28");
     expect(kesimTarihi(2028, 2, 30)).toBe("2028-02-29");
     expect(ekstreKaydir("2026-02-28", 1, 31)).toBe("2026-03-31");
+    // Ocak'tan geri gidince önceki yılın Aralık'ı (2027-00-20 hatası)
+    expect(ekstreKaydir("2027-01-20", -1, 20)).toBe("2026-12-20");
+    expect(ekstreKaydir("2027-01-20", -13, 20)).toBe("2025-12-20");
+    expect(ekstreKaydir("2026-12-20", 1, 20)).toBe("2027-01-20");
   });
   it("son ödeme tarihi kesimden gün sayısı kadar sonradır", () => {
     expect(sonOdemeTarihi("2026-12-15", 10)).toBe("2026-12-25");

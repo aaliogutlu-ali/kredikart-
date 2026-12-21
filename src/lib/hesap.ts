@@ -19,10 +19,9 @@ function parcala(t: Tarih): [number, number, number] {
 
 /** Verilen ayın hesap kesim tarihi. O ayda olmayan gün (ör. 31) ayın son günü sayılır. */
 export function kesimTarihi(yil: number, ay: number, kesimGunu: number): Tarih {
-  while (ay > 12) {
-    ay -= 12;
-    yil += 1;
-  }
+  // Ay 1–12 dışına taşarsa (ör. Ocak'tan bir ay geri = 0) yılı düzelt.
+  yil += Math.floor((ay - 1) / 12);
+  ay = ((((ay - 1) % 12) + 12) % 12) + 1;
   const gun = Math.min(kesimGunu, aySonGunu(yil, ay));
   return `${yil}-${ikiHane(ay)}-${ikiHane(gun)}`;
 }
